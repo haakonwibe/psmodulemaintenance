@@ -1040,6 +1040,66 @@ function Send-HealthchecksPing {
 }
 
 # ============================================================================
+# STAYING AWAKE
+# ============================================================================
+
+function Set-StayAwake {
+    <#
+    .SYNOPSIS
+        Asks Windows not to go to sleep while the run is working, or lets it go again.
+
+    .NOTES
+        On a laptop with Modern Standby, Windows pauses every desktop program when the
+        machine goes to sleep, and the task runs as one. A run caught that way did nothing
+        more until the screen came back on, or until the task's time limit ended it,
+        which left no closing line, no summary, no toast and no ping.
+
+        ES_SYSTEM_REQUIRED keeps the machine from going to sleep on its idle timeout for
+        as long as it is held. It does not stop a sleep the user asks for (lid, power
+        button), and on battery Windows drops it five minutes after the sleep timeout.
+        The flag belongs to the thread that set it, so both calls come from the main
+        block. Values from the SetThreadExecutionState documentation: ES_CONTINUOUS is
+        0x80000000, ES_SYSTEM_REQUIRED is 0x1. The function returns 0 only on failure:
+        the first call of a thread returns ES_CONTINUOUS.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [bool]$Enabled
+    )
+
+    $esContinuous = [uint32]2147483648
+    $esSystemRequired = [uint32]1
+
+    try {
+        if (-not ('PSModuleMaintenance.PowerUtils' -as [type])) {
+            Add-Type -TypeDefinition @"
+using System.Runtime.InteropServices;
+namespace PSModuleMaintenance {
+    public class PowerUtils {
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern uint SetThreadExecutionState(uint esFlags);
+    }
+}
+"@
+        }
+
+        $flags = if ($Enabled) { [uint32]($esContinuous + $esSystemRequired) } else { $esContinuous }
+        $previous = [PSModuleMaintenance.PowerUtils]::SetThreadExecutionState($flags)
+        if ($previous -eq 0) {
+            throw 'SetThreadExecutionState returned 0'
+        }
+        if ($Enabled) {
+            Write-Log 'Asked Windows not to sleep until the run ends'
+        }
+    }
+    catch {
+        $state = if ($Enabled) { 'ask Windows not to sleep during the run' } else { 'let Windows sleep again' }
+        Write-Log "Could not $state`: $_" -Level WARN
+    }
+}
+
+# ============================================================================
 # SELF-CHECKS
 # ============================================================================
 
@@ -2996,6 +3056,9 @@ try {
     # Initialize logging
     Initialize-Logging -BasePath $LogPath
 
+    # Held until the closing ping has been sent, and let go in the finally block
+    Set-StayAwake -Enabled $true
+
     # Surface anything the config parser flagged before the log file existed
     foreach ($configNote in $script:ConfigNotes) {
         Write-Log $configNote
@@ -3130,6 +3193,9 @@ finally {
     $pingBody = Format-HealthchecksBody -Summary $script:Summary -Mode $runMode -IsFailure:$isFailure
     $pingType = if ($isFailure) { 'Fail' } else { 'Success' }
     Send-HealthchecksPing -PingType $pingType -Body $pingBody
+
+    # Not before the ping: on a sleeping laptop the ping is what tells anyone how it went
+    Set-StayAwake -Enabled $false
 
     # Stop transcript
     Stop-Transcript -ErrorAction SilentlyContinue | Out-Null

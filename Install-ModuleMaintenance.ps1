@@ -13,10 +13,13 @@
     Name for the scheduled task. Defaults to 'PSModuleMaintenance'.
 
 .PARAMETER DayOfWeek
-    Day of the week to run. Defaults to 'Sunday'.
+    Day of the week to run. Defaults to 'Thursday'.
 
 .PARAMETER Time
-    Time to run (24h format). Defaults to '03:00'.
+    Time to run (24h format). Defaults to '14:00'. Pick a time when the machine is usually
+    in use. A laptop with Modern Standby pauses the run while it sleeps, and a run missed
+    at night is caught up during one of the short wakes it makes in its sleep, where it is
+    paused again.
 
 .PARAMETER HealthchecksUrl
     Full Healthchecks.io ping URL (e.g. https://hc-ping.com/<uuid>). Stored in the
@@ -53,11 +56,11 @@ param(
 
     [Parameter()]
     [ValidateSet('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')]
-    [string]$DayOfWeek = 'Sunday',
+    [string]$DayOfWeek = 'Thursday',
 
     [Parameter()]
     [ValidatePattern('^\d{1,2}:\d{2}$')]
-    [string]$Time = '03:00',
+    [string]$Time = '14:00',
 
     [Parameter()]
     [ValidatePattern('^https?://')]
@@ -199,7 +202,7 @@ function Set-HealthchecksSecret {
     Write-Host "Healthchecks : Ping URL stored in vault '$VaultName' as '$SecretName'" -ForegroundColor Green
 
     # A password-protected vault blocks Get-Secret indefinitely in a non-interactive task,
-    # so catch that here rather than letting it fail silently at 03:00
+    # so catch that here rather than letting it fail silently at the scheduled time
     try {
         Import-Module Microsoft.PowerShell.SecretStore -ErrorAction Stop
         $storeConfig = Get-SecretStoreConfiguration -ErrorAction Stop

@@ -104,7 +104,10 @@ Run as Administrator:
 .\Install-ModuleMaintenance.ps1
 ```
 
-This creates a weekly task running Sundays at 3:00 AM.
+This creates a weekly task running Thursdays at 14:00. Pick a time when the machine is
+usually in use: a laptop with Modern Standby pauses the run while it sleeps, and a run
+missed at night is caught up while the laptop is still asleep. While it runs, the script
+asks Windows not to go to sleep.
 
 #### Custom Schedule
 
@@ -668,8 +671,8 @@ fails all three attempts is reported as unsuccessful, and the run then ends with
 [WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 0, lookups: 0, updates: 1, pins: 0, prunes: 0, onedrive: 0)
 ```
 
-This matters most on laptops: the task uses `StartWhenAvailable`, so a missed 03:00 run
-fires the moment the machine wakes, often before the network has settled.
+This matters most on laptops: the task uses `StartWhenAvailable`, so a missed run fires
+the moment the machine wakes, often before the network has settled.
 
 #### PSGallery unreachable
 

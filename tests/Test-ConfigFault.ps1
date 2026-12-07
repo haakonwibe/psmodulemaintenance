@@ -10,8 +10,8 @@
     block does and does not call. It runs in a process of its own in which everything
     that could change the machine or reach the network is replaced by a stand-in that
     only writes down that it was called: the PSResourceGet cmdlets, Get-Secret,
-    Invoke-RestMethod and the toast. That process checks its stand-ins before it starts
-    the script, and stops if one is missing.
+    Invoke-RestMethod, the toast and SetThreadExecutionState. That process checks its
+    stand-ins before it starts the script, and stops if one is missing.
 #>
 param([switch]$Quiet)
 
@@ -172,6 +172,25 @@ function global:Uninstall-PSResource {
 }
 function global:Get-ScheduledTask { [CmdletBinding()] param($TaskName) }
 
+# SetThreadExecutionState changes when the machine may sleep. This stand-in has the name
+# the script uses, so the script's own Add-Type is skipped, and it writes down each call
+Add-Type -TypeDefinition @"
+namespace PSModuleMaintenance {
+    public class PowerUtils {
+        public static string CallsPath;
+        public static uint SetThreadExecutionState(uint esFlags) {
+            System.IO.File.AppendAllText(CallsPath, "stay-awake " + esFlags + System.Environment.NewLine);
+            return 0x80000000;
+        }
+    }
+}
+"@
+[PSModuleMaintenance.PowerUtils]::CallsPath = $CallsPath
+if (-not [PSModuleMaintenance.PowerUtils].GetField('CallsPath')) {
+    Add-Call 'NOT A STAND-IN: PowerUtils'
+    exit 3
+}
+
 # Checked with the module loaded, which is the state the script will run in
 $mustBeStandIns = 'Get-PSResource', 'Get-InstalledPSResource', 'Find-PSResource', 'Update-PSResource',
                   'Install-PSResource', 'Uninstall-PSResource', 'Get-Secret', 'Invoke-RestMethod',
@@ -278,6 +297,14 @@ try {
     Assert-That (-not $run.OldLogKept) 'a log older than the retention is removed'
     Assert-That (@($run.Calls | Where-Object { $_ -like 'ping*' -or $_ -eq 'toast' }).Count -eq 0) 'nothing is sent, as the config says'
 
+    # ES_CONTINUOUS | ES_SYSTEM_REQUIRED, then ES_CONTINUOUS alone
+    $awake = @($run.Calls | Where-Object { $_ -like 'stay-awake *' })
+    $firstLook = [array]::IndexOf($run.Calls, 'Get-PSResource')
+    Assert-That (($awake -join ', ') -eq 'stay-awake 2147483649, stay-awake 2147483648') "Windows is asked not to sleep, and let go once: $($awake -join ', ')"
+    Assert-That (([array]::IndexOf($run.Calls, 'stay-awake 2147483649') -lt $firstLook) -and ($firstLook -ge 0)) 'it is asked before any module is looked at'
+    Assert-That ($run.Calls[-1] -eq 'stay-awake 2147483648') 'and let go as the last thing the run does'
+    Assert-That ($run.Log -contains '[INFO] Asked Windows not to sleep until the run ends') 'the log says so'
+
     # --- One entry that is not understood --------------------------------------------
     Write-Section 'The whole script, with one entry that is not understood'
 
@@ -341,6 +368,7 @@ try {
     Assert-That (@($run.Calls | Where-Object { $_ -like 'ping *' }).Count -eq 1) 'and no other ping, not even a start ping'
     Assert-That (@($run.Calls | Where-Object { $_ -like 'body *config: could not be read, so nothing was updated or pruned*' }).Count -eq 1) 'its body says why'
     Assert-That ($run.Log -contains '[INFO] Healthchecks ping sent: Fail') 'the log records the ping'
+    Assert-That ($run.Calls[-1] -eq 'stay-awake 2147483648') 'Windows is let go only after the toast and the ping'
 
     Assert-That (@($run.Log | Where-Object { $_ -like '*hc.invalid*' }).Count -eq 0) 'the ping URL is not in the log'
     Assert-That ($run.SummaryText -notlike '*hc.invalid*') 'nor in the summary'
