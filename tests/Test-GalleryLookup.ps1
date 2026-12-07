@@ -5,6 +5,8 @@
 .DESCRIPTION
     Covers Find-GalleryModules, Get-GalleryFaultText, Get-SummaryFailures, and the parts
     of Format-HealthchecksBody and Send-ToastNotification that report a lookup problem.
+    Also how those three report the other failures that count once: the config, and
+    modules left in the OneDrive path.
 
     Find-PSResource is replaced by a stand-in that raises errors with the ids the real
     cmdlet uses. powershell.exe is replaced too, so no notification is ever shown.
@@ -259,7 +261,7 @@ function New-Summary {
         PinnedModules = @{}; PinsSatisfied = 0; PinsEnforced = 0; PinsFailed = @()
         PinsHoldingBack = @(); ConfigFault = $null; ProtectedModules = @()
         KeepVersions = @{}; KeepVersionsMatched = @(); KeepVersionsUnmatched = @()
-        KeepLinesUpdated = @(); KeepLinesUnchecked = @()
+        KeepLinesUpdated = @(); KeepLinesUnchecked = @(); ModulesNotMigrated = @()
     }
 }
 
@@ -417,5 +419,34 @@ Assert-That ($toastLine -notlike '*No issues*') 'toast: does not say "No issues"
 
 $older = @{ ModulesFailed = @(); PrunesFailed = @(); PinsFailed = @() }
 Assert-That ((Get-SummaryFailures -Summary $older).Config -eq 0) 'a summary without the newer keys still counts 0'
+
+# --- Reporting modules in the OneDrive path ------------------------------------------
+Write-Section 'Reporting modules left in the OneDrive path'
+
+$oneDrive = New-Summary
+$oneDrive.ModulesUpdated = 3
+$oneDrive.VersionsPruned = 2
+$oneDrive.ModulesNotMigrated = @('Contoso.Tools', 'Fabrikam.Core')
+$f = Get-SummaryFailures -Summary $oneDrive
+Assert-That (($f.OneDrive -eq 1) -and ($f.Total -eq 1)) "two modules in the OneDrive path are one failure, one migration moves both (total $($f.Total))"
+Assert-That ((Get-SummaryFailures -Summary (New-Summary)).OneDrive -eq 0) 'and none when there are none'
+Assert-That ((Get-SummaryFailures -Summary $older).OneDrive -eq 0) 'a summary without the key counts 0'
+
+$withOthers = New-Summary
+$withOthers.ModulesNotMigrated = @('Contoso.Tools')
+$withOthers.PrunesFailed += @{ Module = 'Northwind.Data'; Version = '1.0'; Error = 'x' }
+$f = Get-SummaryFailures -Summary $withOthers
+Assert-That (($f.OneDrive -eq 1) -and ($f.Prunes -eq 1) -and ($f.Total -eq 2)) "next to a failed prune it adds one (total $($f.Total))"
+
+$body = Format-HealthchecksBody -Summary $oneDrive -Mode 'Full' -IsFailure
+Assert-That ($body -like '*- onedrive: 2 module(s) not maintained until Invoke-OneDriveMigration.ps1 moves them*') 'ping body: one issue line for both'
+Assert-That ($body -like "*`n      Contoso.Tools`n      Fabrikam.Core*") 'ping body: names each module under it'
+Assert-That ($body -like '*Issues: 1*') 'ping body: counts them as one issue, as the closing log line does'
+
+$script:LogLines = @()
+Send-ToastNotification -Summary $oneDrive
+$toastLine = $script:LogLines | Where-Object { $_ -like '*Toast notification sent*' }
+Assert-That ($toastLine -like '*Updated 3 modules. Pruned 2 versions. 2 module(s) in OneDrive, run Invoke-OneDriveMigration.ps1.') "toast: $toastLine"
+Assert-That ($toastLine -notlike '*No issues*') 'toast: does not say "No issues"'
 
 Complete-Tests

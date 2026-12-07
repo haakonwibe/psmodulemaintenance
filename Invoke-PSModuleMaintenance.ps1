@@ -476,6 +476,7 @@ $script:Summary = @{
     KeepVersionsUnmatched = @()
     KeepLinesUpdated = @()
     KeepLinesUnchecked = @()
+    ModulesNotMigrated = @()
 }
 
 function Initialize-Logging {
@@ -575,6 +576,11 @@ function Get-SummaryFailures {
         Modules left alone because a config entry about them was not understood count as
         one as well, however many there are. It is the config that needs putting right,
         and until it is, those modules are neither updated nor pruned.
+
+        Modules PSResourceGet installed into the OneDrive path count as one too. One run
+        of Invoke-OneDriveMigration.ps1 moves them all, and until then they are neither
+        updated nor pruned. This used to be a WARN, which reached only the log, and a
+        module sat there for weeks, several releases behind, under a green toast.
     #>
     [CmdletBinding()]
     param(
@@ -595,13 +601,19 @@ function Get-SummaryFailures {
     $pins = $Summary.PinsFailed.Count
     $prunes = $Summary.PrunesFailed.Count
 
+    $oneDrive = 0
+    if (@($Summary.ModulesNotMigrated | Where-Object { $_ }).Count -gt 0) {
+        $oneDrive = 1
+    }
+
     return [PSCustomObject]@{
-        Config  = $config
-        Lookups = $lookups
-        Updates = $updates
-        Pins    = $pins
-        Prunes  = $prunes
-        Total   = $config + $lookups + $updates + $pins + $prunes
+        Config   = $config
+        Lookups  = $lookups
+        Updates  = $updates
+        Pins     = $pins
+        Prunes   = $prunes
+        OneDrive = $oneDrive
+        Total    = $config + $lookups + $updates + $pins + $prunes + $oneDrive
     }
 }
 
@@ -684,6 +696,11 @@ function Send-ToastNotification {
 
         if ($Summary.ProtectedModules.Count -gt 0) {
             $message += " $($Summary.ProtectedModules.Count) module(s) left alone, check config.json."
+        }
+
+        $notMigrated = @($Summary.ModulesNotMigrated | Where-Object { $_ })
+        if ($notMigrated.Count -gt 0) {
+            $message += " $($notMigrated.Count) module(s) in OneDrive, run Invoke-OneDriveMigration.ps1."
         }
 
         if ($Summary.ConfigFault) {
@@ -931,6 +948,13 @@ function Format-HealthchecksBody {
     }
     foreach ($item in @($Summary.PinsFailed)) {
         $issues += "  - pin $($item.Module): $($item.Error)"
+    }
+    $notMigrated = @($Summary.ModulesNotMigrated | Where-Object { $_ })
+    if ($notMigrated.Count -gt 0) {
+        $issues += "  - onedrive: $($notMigrated.Count) module(s) not maintained until Invoke-OneDriveMigration.ps1 moves them"
+        foreach ($name in $notMigrated) {
+            $issues += "      $name"
+        }
     }
 
     if ($issues.Count -gt 0) {
@@ -1739,6 +1763,55 @@ namespace PSModuleMaintenance {
         Write-Log "Could not force-remove or schedule folder for reboot deletion: $FolderPath" -Level ERROR
     }
     return $false
+}
+
+function Confirm-OneDriveModules {
+    <#
+    .SYNOPSIS
+        Looks for modules in the OneDrive CurrentUser module folder. One that PSResourceGet
+        installed is not maintained there, because with OneDrive in play the updates and
+        the pruning target AllUsers, so it counts as a failure until
+        Invoke-OneDriveMigration.ps1 has moved it. One that another program installed
+        stays where it is, and is only mentioned.
+
+    .NOTES
+        The main block calls it before either phase, so -UpdateOnly and -PruneOnly report
+        these modules too. It used to sit at the end of the prune phase as a WARN, which
+        reached only the log. Install-PSResource puts a module here whenever
+        -Scope AllUsers is left out.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ModulePath
+    )
+
+    if (-not (Test-Path -LiteralPath $ModulePath)) {
+        return
+    }
+
+    $moduleFolders = @(Get-ChildItem -LiteralPath $ModulePath -Directory -ErrorAction SilentlyContinue |
+        Where-Object {
+            # Only count folders that contain version subfolders (real modules)
+            Get-ChildItem -LiteralPath $_.FullName -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '^\d+(\.\d+){1,3}$' }
+        })
+
+    # Only a module PSResourceGet installed can be migrated and then kept up to date.
+    # One that another program put here belongs to that program and stays put
+    $toMigrate = @($moduleFolders | Where-Object { Test-ManagedModuleFolder -ModuleFolder $_.FullName })
+    $leftAlone = @($moduleFolders | Where-Object { $_.Name -notin $toMigrate.Name })
+
+    if ($toMigrate.Count -gt 0) {
+        $names = @($toMigrate | Select-Object -ExpandProperty Name | Sort-Object)
+        $script:Summary.ModulesNotMigrated = $names
+        Write-Log "Found $($names.Count) module(s) in OneDrive path, not updated or pruned there: $($names -join ', ') — run Invoke-OneDriveMigration.ps1 to migrate them" -Level ERROR
+    }
+
+    if ($leftAlone.Count -gt 0) {
+        $leftAloneNames = ($leftAlone | Select-Object -ExpandProperty Name) -join ', '
+        Write-Log "Leaving $($leftAlone.Count) module(s) in OneDrive path alone, installed by another program: $leftAloneNames"
+    }
 }
 
 function Invoke-ModuleUpdate {
@@ -2907,33 +2980,6 @@ function Remove-OldModuleVersions {
         }
     }
 
-    # --- Warn about modules in OneDrive path ---
-    # After migration, modules should live in AllUsers only. If new modules appear
-    # in the OneDrive CurrentUser path, warn the user instead of silently deleting them.
-    if ($isOneDrive -and (Test-Path $currentUserModulePath)) {
-        $odModuleFolders = @(Get-ChildItem -Path $currentUserModulePath -Directory -ErrorAction SilentlyContinue |
-            Where-Object {
-                # Only count folders that contain version subfolders (real modules)
-                Get-ChildItem -Path $_.FullName -Directory -ErrorAction SilentlyContinue |
-                    Where-Object { $_.Name -match '^\d+(\.\d+){1,3}$' }
-            })
-
-        # Only a module PSResourceGet installed can be migrated and then kept up to date.
-        # One that another program put here belongs to that program and stays put
-        $toMigrate = @($odModuleFolders | Where-Object { Test-ManagedModuleFolder -ModuleFolder $_.FullName })
-        $leftAlone = @($odModuleFolders | Where-Object { $_.Name -notin $toMigrate.Name })
-
-        if ($toMigrate.Count -gt 0) {
-            $moduleNames = ($toMigrate | Select-Object -ExpandProperty Name) -join ', '
-            Write-Log "Found $($toMigrate.Count) module(s) in OneDrive path: $moduleNames — run Invoke-OneDriveMigration.ps1 to migrate them" -Level WARN
-        }
-
-        if ($leftAlone.Count -gt 0) {
-            $leftAloneNames = ($leftAlone | Select-Object -ExpandProperty Name) -join ', '
-            Write-Log "Leaving $($leftAlone.Count) module(s) in OneDrive path alone, installed by another program: $leftAloneNames"
-        }
-    }
-
     Write-Log "Version cleanup complete. Removed: $($script:Summary.VersionsPruned), Unsuccessful: $($script:Summary.PrunesFailed.Count)"
 }
 
@@ -3019,6 +3065,13 @@ try {
         # Clean up old logs
         Remove-OldLogs -BasePath $LogPath -RetentionDays $script:Config.LogRetentionDays
 
+        # Modules in the OneDrive path are maintained by neither phase. Looked for here, so
+        # that -UpdateOnly and -PruneOnly report them as well
+        $currentUserModulePath = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules'
+        if (Test-OneDrivePath $currentUserModulePath) {
+            Confirm-OneDriveModules -ModulePath $currentUserModulePath
+        }
+
         # Perform operations — save summary after each phase so state is preserved if the process is killed
         if (-not $PruneOnly) {
             Update-AllModules
@@ -3044,7 +3097,8 @@ try {
         $updatesFailed = $failures.Updates
         $pinsFailed = $failures.Pins
         $prunesFailed = $failures.Prunes
-        Write-Log "PSModuleMaintenance completed with $failureCount unsuccessful operation(s) (config: $configFailed, lookups: $lookupsFailed, updates: $updatesFailed, pins: $pinsFailed, prunes: $prunesFailed)" -Level WARN
+        $oneDriveFailed = $failures.OneDrive
+        Write-Log "PSModuleMaintenance completed with $failureCount unsuccessful operation(s) (config: $configFailed, lookups: $lookupsFailed, updates: $updatesFailed, pins: $pinsFailed, prunes: $prunesFailed, onedrive: $oneDriveFailed)" -Level WARN
     }
     else {
         Write-Log "PSModuleMaintenance completed successfully" -Level SUCCESS

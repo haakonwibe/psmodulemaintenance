@@ -4,7 +4,8 @@
     version really is on disk.
 
 .DESCRIPTION
-    Covers Test-ManagedModuleFolder, in both scripts, and Resolve-ModuleVersionFolder.
+    Covers Test-ManagedModuleFolder, in both scripts, Resolve-ModuleVersionFolder, and
+    Confirm-OneDriveModules, which tells the modules left in the OneDrive path apart.
     Works on a made-up module tree in the temp folder, which is removed afterwards.
 #>
 param([switch]$Quiet)
@@ -135,6 +136,52 @@ try {
         Resolve-ModuleVersionFolder -ModulesRoot $root -Name $_.Name -Version $_.Version
     })
     Assert-That (($kept.Count -eq 1) -and ($kept[0].Name -eq 'Gallery.Module')) 'a stale recorded location is kept, a module missing from disk is dropped'
+
+    Write-Section 'Confirm-OneDriveModules'
+    . ([scriptblock]::Create((Get-ScriptFunctionText -Path $script:MainScript -Name 'Confirm-OneDriveModules')))
+    . ([scriptblock]::Create((Get-ScriptFunctionText -Path $script:MainScript -Name 'Test-ManagedModuleFolder')))
+
+    $script:LogLines = [System.Collections.Generic.List[string]]::new()
+    function Write-Log {
+        param([Parameter(Position = 0)][string]$Message, [string]$Level = 'INFO')
+        $script:LogLines.Add("[$Level] $Message")
+    }
+
+    # A made-up OneDrive module folder: two modules PSResourceGet installed, one that
+    # another program put there, and a folder with no version in it
+    $oneDriveModules = Join-Path $root 'OneDrive\Documents\PowerShell\Modules'
+    foreach ($case in @(
+            @{ Module = 'Fabrikam.Core'; Managed = $true }
+            @{ Module = 'Contoso.Tools'; Managed = $true }
+            @{ Module = 'Microsoft.PowerToys.Configure'; Managed = $false })) {
+        $folder = Join-Path $oneDriveModules "$($case.Module)\1.0.0"
+        New-Item -Path $folder -ItemType Directory -Force | Out-Null
+        Set-Content -Path (Join-Path $folder "$($case.Module).psd1") -Value '@{}'
+        if ($case.Managed) {
+            Set-Content -Path (Join-Path $folder 'PSGetModuleInfo.xml') -Value '<Objs />'
+        }
+    }
+    New-Item -Path (Join-Path $oneDriveModules 'NoVersion') -ItemType Directory -Force | Out-Null
+
+    $script:Summary = @{ ModulesNotMigrated = @() }
+    Confirm-OneDriveModules -ModulePath $oneDriveModules
+    Assert-That ((@($script:Summary.ModulesNotMigrated) -join ', ') -eq 'Contoso.Tools, Fabrikam.Core') "the modules PSResourceGet installed go into the summary, sorted: $(@($script:Summary.ModulesNotMigrated) -join ', ')"
+    Assert-That ($script:LogLines -contains '[ERROR] Found 2 module(s) in OneDrive path, not updated or pruned there: Contoso.Tools, Fabrikam.Core — run Invoke-OneDriveMigration.ps1 to migrate them') 'they are an ERROR in the log, with what to do about it'
+    Assert-That ($script:LogLines -contains '[INFO] Leaving 1 module(s) in OneDrive path alone, installed by another program: Microsoft.PowerToys.Configure') "another program's module is only mentioned"
+    Assert-That (@($script:LogLines | Where-Object { $_ -like '*NoVersion*' }).Count -eq 0) 'a folder without a version is not a module'
+
+    # Only another program's module left: nothing to report as a failure
+    Remove-Item -LiteralPath (Join-Path $oneDriveModules 'Fabrikam.Core') -Recurse -Force
+    Remove-Item -LiteralPath (Join-Path $oneDriveModules 'Contoso.Tools') -Recurse -Force
+    $script:Summary = @{ ModulesNotMigrated = @() }
+    $script:LogLines.Clear()
+    Confirm-OneDriveModules -ModulePath $oneDriveModules
+    Assert-That (@($script:Summary.ModulesNotMigrated).Count -eq 0) "another program's module alone puts nothing in the summary"
+    Assert-That (@($script:LogLines | Where-Object { $_ -like '`[ERROR`]*' -or $_ -like '`[WARN`]*' }).Count -eq 0) 'and logs no ERROR or WARN'
+
+    $script:LogLines.Clear()
+    Confirm-OneDriveModules -ModulePath (Join-Path $root 'nowhere')
+    Assert-That (($script:LogLines.Count -eq 0) -and (@($script:Summary.ModulesNotMigrated).Count -eq 0)) 'a folder that does not exist: nothing, and no error'
 }
 finally {
     if (Test-Path -LiteralPath $root) {

@@ -175,7 +175,7 @@ them is set in the same file.
 ```
 [ERROR] Could not read the config file: <reason>
 [ERROR] Nothing was updated or pruned. Without the config it is not known which modules are excluded, pinned or kept
-[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 1, lookups: 0, updates: 0, pins: 0, prunes: 0)
+[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 1, lookups: 0, updates: 0, pins: 0, prunes: 0, onedrive: 0)
 ```
 
 The run is reported as unsuccessful everywhere it can be heard:
@@ -208,7 +208,7 @@ entry was most likely there to keep.
 ```
 [ERROR] Contoso.Tools is left alone in this run, not updated and not pruned. A config entry for it is not understood (KeepVersions: '5.x' is not a version prefix such as 5 or 5.7)
 [INFO] Found 64 installed modules (excluding: Northwind.Data; left alone, entry not understood: Contoso.Tools)
-[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 1, lookups: 0, updates: 0, pins: 0, prunes: 0)
+[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 1, lookups: 0, updates: 0, pins: 0, prunes: 0, onedrive: 0)
 ```
 
 | Case | What happens |
@@ -468,7 +468,8 @@ C:\ProgramData\PSModuleMaintenance\Logs\
   "KeepLinesUpdated": [
     { "Module": "PSReadLine", "Line": "2", "From": "2.3.5", "To": "2.3.6" }
   ],
-  "KeepLinesUnchecked": []
+  "KeepLinesUnchecked": [],
+  "ModulesNotMigrated": []
 }
 ```
 
@@ -481,6 +482,8 @@ C:\ProgramData\PSModuleMaintenance\Logs\
 `ProtectedModules` lists the modules that were left alone because a config entry about them was not understood, each as `{ "Module": "...", "Problem": "..." }`. Anything in it makes the run count as unsuccessful.
 
 `KeepVersionsMatched` lists the version each kept line resolved to, and `KeepLinesUpdated` the lines that were moved forward this run. `KeepVersionsUnmatched` holds selectors that matched nothing installed; that is a warning in the log, not a failure. `KeepLinesUnchecked` holds lines PSGallery gave no answer for, which does count, together with `ModulesUnchecked`, as a single failure.
+
+`ModulesNotMigrated` lists modules PSResourceGet installed into the OneDrive-synced module folder. They are neither updated nor pruned there. Any of them makes the run count as one unsuccessful operation until `Invoke-OneDriveMigration.ps1` has moved them.
 
 ## Uninstall
 
@@ -541,7 +544,14 @@ The migration is **idempotent and gradual** — modules that already exist at th
 [WARN] OneDrive Module Migration completed with 1 module version(s) not migrated
 ```
 
-If you skip migration, the weekly maintenance script will still work (it detects OneDrive and targets AllUsers scope automatically), but any modules left in the OneDrive path will trigger a warning in the logs: `Found N module(s) in OneDrive path — run Invoke-OneDriveMigration.ps1 to migrate them`.
+If you skip migration, the weekly maintenance script will still work (it detects OneDrive and targets AllUsers scope automatically), but modules left in the OneDrive path are neither updated nor pruned. The run counts that as one unsuccessful operation, in the log, the toast and the Healthchecks ping, until they are migrated:
+
+```
+[ERROR] Found 1 module(s) in OneDrive path, not updated or pruned there: Contoso.Tools — run Invoke-OneDriveMigration.ps1 to migrate them
+[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 0, lookups: 0, updates: 0, pins: 0, prunes: 0, onedrive: 1)
+```
+
+This also happens later, after a migration: `Install-PSResource` installs into this folder unless it is given `-Scope AllUsers`.
 
 #### Modules that belong to another program
 
@@ -655,7 +665,7 @@ A module that succeeds on a later attempt counts as a normal success. Only a mod
 fails all three attempts is reported as unsuccessful, and the run then ends with:
 
 ```
-[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 0, lookups: 0, updates: 1, pins: 0, prunes: 0)
+[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 0, lookups: 0, updates: 1, pins: 0, prunes: 0, onedrive: 0)
 ```
 
 This matters most on laptops: the task uses `StartWhenAvailable`, so a missed 03:00 run
@@ -671,7 +681,7 @@ everything is up to date:
 [WARN] PSGallery gave no answer for 150 module(s) (attempt 1 of 3): No such host is known. Retrying in 5s
 [WARN] PSGallery gave no answer for 150 module(s) (attempt 2 of 3): No such host is known. Retrying in 15s
 [ERROR] Could not reach PSGallery, so none of the 150 installed modules were checked for updates: ...
-[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 0, lookups: 1, updates: 0, pins: 0, prunes: 0)
+[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 0, lookups: 1, updates: 0, pins: 0, prunes: 0, onedrive: 0)
 ```
 
 An outage counts as one unsuccessful operation, not one per module. The number of modules

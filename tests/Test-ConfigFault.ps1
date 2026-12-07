@@ -289,7 +289,7 @@ try {
     Assert-That ($run.Log -contains "[ERROR] Contoso.Tools is left alone in this run, not updated and not pruned. A config entry for it is not understood (KeepVersions: '5.x' is not a version prefix such as 5 or 5.7)") 'the log says which module, and what is wrong with the entry'
     Assert-That ($run.Log -contains '[INFO]   - Modules left alone, entry not understood: 1') 'it is counted in the configuration that was loaded'
     Assert-That ($run.Log -contains '[INFO] Found 2 installed modules (left alone, entry not understood: Contoso.Tools)') 'it is not among the modules that are looked at, and the count says why it is one short'
-    Assert-That ($run.Log -contains '[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 1, lookups: 0, updates: 0, pins: 0, prunes: 0)') 'the run does not end as a success'
+    Assert-That ($run.Log -contains '[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 1, lookups: 0, updates: 0, pins: 0, prunes: 0, onedrive: 0)') 'the run does not end as a success'
     Assert-That ($run.Log -contains '[INFO] Toast notification sent: Updated 0 modules. Pruned 1 versions. 1 module(s) left alone, check config.json.') 'the toast points at the config'
     Assert-That ($run.Calls -contains 'ping https://hc.invalid/ping/made-up/fail') 'a fail ping is sent'
     Assert-That (@($run.Calls | Where-Object { $_ -like 'body *config: 1 module(s) left alone, entry not understood |       Contoso.Tools: KeepVersions*' }).Count -eq 1) 'its body names the module'
@@ -329,7 +329,7 @@ try {
 
     Assert-That (@($run.Log | Where-Object { $_ -like '`[ERROR`] Could not read the config file: *' }).Count -eq 1) 'the log says the file could not be read, with the reason'
     Assert-That ($run.Log -contains '[ERROR] Nothing was updated or pruned. Without the config it is not known which modules are excluded, pinned or kept') 'and what that meant for this run'
-    Assert-That ($run.Log -contains '[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 1, lookups: 0, updates: 0, pins: 0, prunes: 0)') 'the closing line counts it'
+    Assert-That ($run.Log -contains '[WARN] PSModuleMaintenance completed with 1 unsuccessful operation(s) (config: 1, lookups: 0, updates: 0, pins: 0, prunes: 0, onedrive: 0)') 'the closing line counts it'
     Assert-That (@($run.Log | Where-Object { $_ -like '*completed successfully*' }).Count -eq 0) 'and does not claim success'
     Assert-That ($run.Log -notcontains '[INFO] Configuration loaded:') 'no configuration is reported as loaded'
 
