@@ -36,13 +36,15 @@ PSModuleMaintenance is a Windows-based automation tool that keeps PowerShell mod
 # Uninstall scheduled task
 .\Install-ModuleMaintenance.ps1 -Uninstall
 
-# Run the tests (a few seconds, no network, no elevation)
+# Run the tests (about a minute, no network, no elevation)
 .\tests\Invoke-Tests.ps1
 ```
 
 ## Tests
 
 `tests\Invoke-Tests.ps1` runs every `tests\Test-*.ps1`, each in a process of its own. Run it after changing either script.
+
+- **GitHub Actions runs them too**, `.github/workflows/tests.yml`, on `windows-latest` for every push to any branch, except a push that only changes `site/`, `docs/` or Markdown. The runner is not like the owner's machine: it runs elevated, has no OneDrive, no SecretManagement and no scheduled task, and has a different machine name. A test has to pass there as well, so it must not rely on anything the owner's machine happens to have
 
 - **They run the real code.** `Get-ScriptFunctionText` in `TestHelpers.ps1` lifts a function out of a script through the PowerShell parser, so the script never has to run. A test stands in only for what would touch the network or the machine (`Invoke-ModuleUpdate`, `Find-PSResource`, `Write-Log`, `powershell.exe`)
 - **They are plain scripts, not Pester.** Deliberate: no dependency on a module this tool itself updates. Do not name a file `*.Tests.ps1`, or Pester will try to discover it
@@ -76,7 +78,7 @@ PSModuleMaintenance is a Windows-based automation tool that keeps PowerShell mod
 
 **Install-ModuleMaintenance.ps1** - Creates Windows Scheduled Task that runs the maintenance script weekly as the current user with elevated privileges. The default is Thursday 14:00, a time when the machine is usually in use (see the scheduled task bullet below for why not at night).
 
-**site/** - The poster, published with GitHub Pages by `.github/workflows/pages.yml` on every push that touches `site/`. `index.html` is one self-contained page: no build step, no script, fonts from Google Fonts only. `poster.png` is the picture of its top that the README shows. When a release changes what the poster says, three things go stale together: the version (twice in `index.html`), the number of failsafes (the number at the top, the heading of section 04 and the rows of its table have to agree), and `poster.png`. Two claims rest on facts outside this repository and are worth a look now and then: "0 modules to install" holds because PSResourceGet ships with PowerShell 7.4 and later (the optional monitoring does need SecretManagement and SecretStore), and the sizes given for Az and Microsoft.Graph are the number of modules each depends on in PSGallery. The picture is a screenshot of the page 1280 px wide at scale 1.6, cut from just above the first line to just below the quick start box. The same public-repository rule applies as for the docs: made-up module names, nothing from a real machine.
+**site/** - The poster, published with GitHub Pages by `.github/workflows/pages.yml` on every push that touches `site/`. The upload and the deploy are separate jobs: in one job, `deploy-pages` looked for the artifact a moment after the upload and found none (actions/deploy-pages#451), so do not merge them. `index.html` is one self-contained page: no build step, no script, fonts from Google Fonts only. `poster.png` is the picture of its top that the README shows. When a release changes what the poster says, three things go stale together: the version (twice in `index.html`), the number of failsafes (the number at the top, the heading of section 04 and the rows of its table have to agree), and `poster.png`. Two claims rest on facts outside this repository and are worth a look now and then: "0 modules to install" holds because PSResourceGet ships with PowerShell 7.4 and later (the optional monitoring does need SecretManagement and SecretStore), and the sizes given for Az and Microsoft.Graph are the number of modules each depends on in PSGallery. The picture is a screenshot of the page 1280 px wide at scale 1.6, cut from just above the first line to just below the quick start box. The same public-repository rule applies as for the docs: made-up module names, nothing from a real machine.
 
 **config.example.json** - The tracked template, holding exactly the built-in defaults. `tests\Test-Config.ps1` fails if it drifts from them, stops validating against the schema, or stops being neutral (Healthchecks off, nothing excluded, pinned or kept).
 

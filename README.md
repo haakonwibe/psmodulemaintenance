@@ -730,12 +730,13 @@ OneDrive may warn about mass deletions when cleaning up migrated module copies. 
 ## Tests
 
 ```powershell
-.\tests\Invoke-Tests.ps1            # a few seconds
+.\tests\Invoke-Tests.ps1            # about a minute
 .\tests\Invoke-Tests.ps1 -Detailed  # show every check
 ```
 
 The tests need no network and no elevation. They install nothing, send no notification and
-no ping, and only write to a temp folder that they remove again.
+no ping, and only write to a temp folder that they remove again. GitHub Actions runs them
+on every push, except a push that only changes the poster or the docs.
 
 They cover the parts a normal run almost never reaches: what happens when the network
 drops, when PSGallery cannot be reached, and when a module belongs to another program.
@@ -753,6 +754,8 @@ script starts.
 | `Test-ConfigFault.ps1` | The whole script is run against made-up modules. With a config file that cannot be read it must touch no module, keep its logs, show a toast and send a fail ping. With one entry that is not understood it must leave that module alone and maintain the others |
 | `Test-KeepVersions.ps1` | Version lines: what a selector covers, what is kept and what is pruned, which lines are updated and to what |
 | `Test-Migration.ps1` | The OneDrive migration, run as a whole against a made-up folder tree: what is copied, what is left in place, what is cleaned up, what happens when a copy does not succeed, and what the log says |
+| `Test-LockedFolder.ps1` | Removing a module folder whose files are locked, down to leaving them for deletion at the next reboot, in both scripts |
+| `Test-StayAwake.ps1` | Asking Windows not to sleep during a run, and going on when that does not succeed |
 
 ## Contributing
 

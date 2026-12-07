@@ -1,0 +1,35 @@
+name: Tests
+
+# Every push, to any branch, unless it only changes the poster or the docs
+on:
+  push:
+    paths-ignore:
+      - 'site/**'
+      - 'docs/**'
+      - '**.md'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # The scripts are Windows only. The runner has PowerShell 7 with PSResourceGet, and
+    # the tests stand in for everything else they would reach: the network, the vault,
+    # the toast, the scheduled task and the Win32 calls
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Show versions
+        shell: pwsh
+        run: |
+          "PowerShell    $($PSVersionTable.PSVersion)"
+          "PSResourceGet $((Get-Module Microsoft.PowerShell.PSResourceGet -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1).Version)"
+
+      - name: Run the tests
+        shell: pwsh
+        run: ./tests/Invoke-Tests.ps1
