@@ -1588,7 +1588,8 @@ function Resolve-ModuleVersionFolder {
 function Remove-LockedModuleFolder {
     <#
     .SYNOPSIS
-        Force-removes a module folder that OneDrive has locked or converted to cloud placeholders.
+        Force-removes a module folder that OneDrive has locked or converted to cloud placeholders,
+        or that holds a DLL loaded in an open PowerShell session.
         Escalation: normal Remove-Item → strip cloud attributes + rd /s /q → MoveFileEx reboot deletion.
         Only operates on folders inside a known PSModulePath with a version-number name.
     #>
@@ -1693,15 +1694,21 @@ namespace PSModuleMaintenance {
 "@
     }
 
+    # The new name has to reach MoveFileEx as a real null, which is what asks for deletion.
+    # PowerShell passes $null to a .NET string parameter as an empty string, and MoveFileEx
+    # then fails with Win32 error 3 (path not found). That is how this step failed every
+    # time it was reached, until [NullString]::Value took the place of $null
     $scheduledCount = 0
+    $refusedCount = 0
     $remainingFiles = Get-ChildItem -Path $FolderPath -Recurse -Force -File -ErrorAction SilentlyContinue
     foreach ($file in $remainingFiles) {
         $scheduled = [PSModuleMaintenance.FileUtils]::MoveFileEx(
-            $file.FullName, $null, [PSModuleMaintenance.FileUtils]::MOVEFILE_DELAY_UNTIL_REBOOT)
+            $file.FullName, [NullString]::Value, [PSModuleMaintenance.FileUtils]::MOVEFILE_DELAY_UNTIL_REBOOT)
         if ($scheduled) {
             $scheduledCount++
         }
         else {
+            $refusedCount++
             $win32Error = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
             Write-Log "MoveFileEx failed for $($file.FullName) — Win32 error $win32Error" -Level WARN
         }
@@ -1712,20 +1719,26 @@ namespace PSModuleMaintenance {
         Sort-Object { $_.FullName.Length } -Descending
     foreach ($dir in $remainingDirs) {
         [PSModuleMaintenance.FileUtils]::MoveFileEx(
-            $dir.FullName, $null, [PSModuleMaintenance.FileUtils]::MOVEFILE_DELAY_UNTIL_REBOOT) | Out-Null
+            $dir.FullName, [NullString]::Value, [PSModuleMaintenance.FileUtils]::MOVEFILE_DELAY_UNTIL_REBOOT) | Out-Null
     }
     # Schedule the root version folder itself
     [PSModuleMaintenance.FileUtils]::MoveFileEx(
-        $FolderPath, $null, [PSModuleMaintenance.FileUtils]::MOVEFILE_DELAY_UNTIL_REBOOT) | Out-Null
+        $FolderPath, [NullString]::Value, [PSModuleMaintenance.FileUtils]::MOVEFILE_DELAY_UNTIL_REBOOT) | Out-Null
 
-    if ($scheduledCount -gt 0) {
+    if ($scheduledCount -gt 0 -and $refusedCount -eq 0) {
         Write-Log "Scheduled $scheduledCount locked file(s) for deletion on next reboot: $FolderPath" -Level WARN
         return $true
     }
+
+    # A file that could not be scheduled is still there after the reboot, so the folder is
+    # not gone, however many of the other files were scheduled
+    if ($scheduledCount -gt 0) {
+        Write-Log "Scheduled $scheduledCount locked file(s) for deletion on next reboot, but $refusedCount could not be: $FolderPath" -Level ERROR
+    }
     else {
         Write-Log "Could not force-remove or schedule folder for reboot deletion: $FolderPath" -Level ERROR
-        return $false
     }
+    return $false
 }
 
 function Invoke-ModuleUpdate {
